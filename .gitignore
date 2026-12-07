@@ -1,0 +1,18 @@
+# macOS 빌드 산출물
+build/
+DerivedData/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# XcodeGen이 만들어 주는 프로젝트 파일 (project.yml 이 원본)
+*.xcodeproj
+*.xcworkspace
+
+# Xcode 개인 설정
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+
+# macOS
+.DS_Store

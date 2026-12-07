@@ -1,0 +1,136 @@
+workflows:
+
+  # ────────────────────────────────────────────────────────────
+  # 1) 시뮬레이터 빌드 (서명 불필요 · 무료 플랜으로 오늘 바로 가능)
+  #    "코드가 제대로 컴파일되는지"만 확인하는 용도입니다.
+  #    실기기 설치용 파일은 나오지 않습니다.
+  # ────────────────────────────────────────────────────────────
+  ios-simulator:
+    name: PetMate · Simulator build (no signing)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        XCODE_PROJECT: "PetMate.xcodeproj"
+        XCODE_SCHEME: "PetMateApp"
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+      - name: Generate Xcode project
+        script: |
+          xcodegen --version
+          xcodegen generate
+          xcodebuild -list -project "$XCODE_PROJECT"
+      - name: Build for iOS Simulator
+        script: |
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            ONLY_ACTIVE_ARCH=NO \
+            build
+    artifacts:
+      - build/Build/Products/Debug-iphonesimulator/*.app
+
+  # ────────────────────────────────────────────────────────────
+  # 2) TestFlight 업로드 (유료 Apple Developer Program 계정 필요)
+  #    맥 없이 아이폰에 설치하는 가장 현실적인 길입니다.
+  #
+  #    준비물
+  #      - Apple Developer Program 가입 (연 $99)
+  #      - App Store Connect API 키 → Codemagic > Teams > Integrations >
+  #        Developer Portal 에 "PetMateASC" 이름으로 등록
+  #      - App Store Connect 에 앱 레코드 생성 (번들 ID com.gyumi.petmate)
+  #      - Apple Developer > Identifiers 에
+  #            com.gyumi.petmate
+  #            com.gyumi.petmate.widget
+  #        두 개의 App ID 등록 + App Groups(group.com.gyumi.petmate) 사용 설정
+  # ────────────────────────────────────────────────────────────
+  ios-testflight:
+    name: PetMate · TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    integrations:
+      app_store_connect: PetMateASC
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.gyumi.petmate
+      vars:
+        XCODE_PROJECT: "PetMate.xcodeproj"
+        XCODE_SCHEME: "PetMateApp"
+        BUNDLE_ID: "com.gyumi.petmate"
+        WIDGET_BUNDLE_ID: "com.gyumi.petmate.widget"
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+      - name: Generate Xcode project
+        script: |
+          xcodegen generate
+      - name: Apply code signing profiles
+        script: |
+          xcode-project use-profiles
+      - name: Build IPA
+        script: |
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+
+  # ────────────────────────────────────────────────────────────
+  # 3) 서명 없는 IPA (Windows PC + Sideloadly/AltStore로 직접 설치할 때)
+  #    · 맥도 유료 계정도 없이 시도할 수 있는 유일한 무료 길입니다.
+  #    · 다만 서명은 결국 Sideloadly가 무료 Apple ID로 해 주는 것이라
+  #      7일마다 컴퓨터에 다시 연결해 재설치해야 합니다.
+  #    · 위젯 확장(PlugIns/PetMateWidget.appex)이 들어 있어서
+  #      사이드로딩 도구가 실패할 수도 있습니다.
+  # ────────────────────────────────────────────────────────────
+  ios-unsigned-ipa:
+    name: PetMate · Unsigned IPA (for Sideloadly)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        XCODE_PROJECT: "PetMate.xcodeproj"
+        XCODE_SCHEME: "PetMateApp"
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+      - name: Generate Xcode project
+        script: |
+          xcodegen generate
+      - name: Archive without signing
+        script: |
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/PetMate.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive
+      - name: Package unsigned IPA
+        script: |
+          mkdir -p build/Payload
+          cp -R "build/PetMate.xcarchive/Products/Applications/PetMate.app" build/Payload/
+          cd build && zip -qry PetMate-unsigned.ipa Payload
+    artifacts:
+      - build/PetMate-unsigned.ipa
